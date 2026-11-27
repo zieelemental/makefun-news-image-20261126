@@ -1,47 +1,72 @@
-// main.ts — entry program for make.fun "Sum up 26 November's world news
-// in one image" (news-image-20261126).
-//
-// The entry image is drawn once, by hand, and shipped in this repository
-// as entry.png next to this file. This program's only job is to place an
-// exact copy of it at the path the grader reads:
-//
-//   $MAKEFUN_OUTPUT_DIR/entry.png   (or /output/entry.png when unset)
-//
-// Nothing is fetched, generated or changed at run time, so two runs write
-// byte-identical files. Standard library only; no network, no secrets.
+// main.ts — copies entry.png to the output directory and verifies the copy.
+// Node 22, stdlib only. No network, no randomness, no clock: deterministic.
+// Usage: MAKEFUN_OUTPUT_DIR=/some/dir node main.ts   (defaults to /output)
 
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+const fs = require('node:fs');
+const path = require('node:path');
 
-// The image lives beside this file in the repository.
-const here = dirname(fileURLToPath(import.meta.url));
-const source = join(here, "entry.png");
+const PNG_MAGIC = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-// The grader hands us its output directory through the environment;
-// fall back to /output so a plain local run behaves the same way. An
-// empty value counts as unset, so it can never point at the repository.
-const outDir = process.env.MAKEFUN_OUTPUT_DIR?.trim() || "/output";
-const target = join(outDir, "entry.png");
-
-if (!existsSync(source)) {
-  throw new Error(`entry image missing: ${source}`);
+function fail(message) {
+  console.error(`error: ${message}`);
+  process.exit(1);
 }
 
-mkdirSync(outDir, { recursive: true });
-copyFileSync(source, target);
+function main() {
+  const source = path.join(__dirname, 'entry.png');
+  const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+  const destination = path.join(outputDir, 'entry.png');
 
-// Prove the copy is whole: same byte count on both sides, and the PNG
-// signature (89 50 4E 47 0D 0A 1A 0A) intact at the start of the copy.
-const fromSize = statSync(source).size;
-const toSize = statSync(target).size;
-if (fromSize !== toSize) {
-  throw new Error(`copy incomplete: ${toSize} of ${fromSize} bytes`);
-}
-const head = readFileSync(target).subarray(0, 8);
-const pngMagic = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-if (!head.equals(pngMagic)) {
-  throw new Error(`copy is not a PNG: ${target}`);
+  let sourceBytes;
+  try {
+    sourceBytes = fs.readFileSync(source);
+  } catch (err) {
+    fail(`cannot read source entry.png: ${err.message}`);
+  }
+
+  if (sourceBytes.length < PNG_MAGIC.length) {
+    fail('source entry.png is too small to be a PNG');
+  }
+  if (!sourceBytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+    fail('source entry.png does not start with the PNG magic bytes');
+  }
+
+  try {
+    fs.mkdirSync(outputDir, { recursive: true });
+  } catch (err) {
+    fail(`cannot create output directory ${outputDir}: ${err.message}`);
+  }
+
+  try {
+    fs.writeFileSync(destination, sourceBytes);
+  } catch (err) {
+    fail(`cannot write ${destination}: ${err.message}`);
+  }
+
+  let copiedBytes;
+  try {
+    copiedBytes = fs.readFileSync(destination);
+  } catch (err) {
+    fail(`cannot read back ${destination}: ${err.message}`);
+  }
+
+  if (copiedBytes.length !== sourceBytes.length) {
+    fail(
+      `size mismatch: copied ${copiedBytes.length} bytes, ` +
+        `source has ${sourceBytes.length} bytes`,
+    );
+  }
+  if (!copiedBytes.subarray(0, PNG_MAGIC.length).equals(PNG_MAGIC)) {
+    fail('copied file does not start with the PNG magic bytes');
+  }
+  if (!copiedBytes.equals(sourceBytes)) {
+    fail('copied bytes differ from source bytes');
+  }
+
+  console.log(
+    `ok: entry.png copied to ${destination} ` +
+      `(${sourceBytes.length} bytes, PNG signature verified)`,
+  );
 }
 
-console.log(`wrote ${target} (${toSize} bytes)`);
+main();
